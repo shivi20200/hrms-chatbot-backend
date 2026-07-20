@@ -62,7 +62,7 @@ async def chat_suggestions(count: int = 8):
 
     questions = await llm.generate_questions(context, count) if context else []
     if not questions:
-        questions = DEFAULT_SUGGESTIONS
+        return {"questions": DEFAULT_SUGGESTIONS}
 
     _suggestions_cache["signature"] = signature
     _suggestions_cache["questions"] = questions
