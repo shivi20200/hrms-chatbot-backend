@@ -37,6 +37,38 @@ def chat_config():
     return ChatConfig(provider="ollama", model=llm.OLLAMA_MODEL)
 
 
+DEFAULT_SUGGESTIONS = [
+    "What can you help me with?",
+    "How do I upload a policy document?",
+]
+
+_suggestions_cache = {"signature": None, "questions": []}
+
+
+@app.get("/api/chat/suggestions")
+async def chat_suggestions(count: int = 8):
+    sources = database.list_sources()
+    ready = [s for s in sources if s["status"] == "ready"]
+
+    if not ready:
+        return {"questions": DEFAULT_SUGGESTIONS}
+
+    signature = tuple(sorted(s["id"] for s in ready))
+    if _suggestions_cache["signature"] == signature and _suggestions_cache["questions"]:
+        return {"questions": _suggestions_cache["questions"]}
+
+    rows = database.all_chunks_with_source()
+    context = "\n\n".join(r["text"] for r in rows[:20])[:4000]
+
+    questions = await llm.generate_questions(context, count) if context else []
+    if not questions:
+        questions = DEFAULT_SUGGESTIONS
+
+    _suggestions_cache["signature"] = signature
+    _suggestions_cache["questions"] = questions
+    return {"questions": questions}
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatRequest):
     async def event_source():

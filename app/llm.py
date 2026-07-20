@@ -45,3 +45,51 @@ async def stream_answer(question: str, context: str) -> AsyncIterator[str]:
                     yield token
                 if event.get("done"):
                     break
+
+
+async def generate_questions(context: str, count: int = 8) -> list[str]:
+    prompt = (
+        f"Based on the following document content, write {count} distinct, specific "
+        f"questions an employee might realistically ask about it. Return ONLY a JSON "
+        f"array of strings — no markdown, no numbering, no extra text.\n\n"
+        f"Document content:\n{context}"
+    )
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": [
+            {"role": "system", "content": "You output only valid JSON when asked to."},
+            {"role": "user", "content": prompt},
+        ],
+        "stream": False,
+    }
+
+    async with httpx.AsyncClient(timeout=60) as client:
+        resp = await client.post(f"{OLLAMA_HOST}/api/chat", json=payload)
+        resp.raise_for_status()
+        content = resp.json().get("message", {}).get("content", "")
+
+    return _parse_questions(content, count)
+
+
+def _parse_questions(text: str, count: int) -> list[str]:
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text.split("\n", 1)[-1]
+
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, list):
+            questions = [str(q).strip() for q in parsed if str(q).strip()]
+            if questions:
+                return questions[:count]
+    except (json.JSONDecodeError, ValueError):
+        pass
+
+    questions = []
+    for line in text.splitlines():
+        line = line.strip().lstrip("-*0123456789. ").strip()
+        if line.endswith("?"):
+            questions.append(line)
+    return questions[:count]
