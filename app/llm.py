@@ -6,6 +6,7 @@ import httpx
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2")
+EMBED_MODEL = os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
 
 SYSTEM_PROMPT = (
     "You are TapplentChat, a helpful HR assistant. Answer the user's question "
@@ -45,6 +46,21 @@ async def stream_answer(question: str, context: str) -> AsyncIterator[str]:
                     yield token
                 if event.get("done"):
                     break
+
+
+async def embed_texts(texts: list[str]) -> list[list[float]]:
+    if not texts:
+        return []
+    payload = {"model": EMBED_MODEL, "input": texts}
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(f"{OLLAMA_HOST}/api/embed", json=payload)
+        resp.raise_for_status()
+        return resp.json().get("embeddings", [])
+
+
+async def embed_text(text: str) -> list[float]:
+    embeddings = await embed_texts([text])
+    return embeddings[0] if embeddings else []
 
 
 async def generate_questions(context: str, count: int = 8) -> list[str]:
