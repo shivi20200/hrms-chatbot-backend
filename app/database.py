@@ -38,6 +38,7 @@ def init_db():
                 source_id INTEGER NOT NULL,
                 page_number INTEGER NOT NULL,
                 text TEXT NOT NULL,
+                embedding TEXT NOT NULL,
                 FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
             )
             """
@@ -89,11 +90,11 @@ def delete_source(source_id: int):
         conn.commit()
 
 
-def add_chunks(source_id: int, chunks: list[tuple[int, str]]):
+def add_chunks(source_id: int, chunks: list[tuple[int, str, list[float]]]):
     with _lock, _connect() as conn:
         conn.executemany(
-            "INSERT INTO chunks (source_id, page_number, text) VALUES (?, ?, ?)",
-            [(source_id, page, text) for page, text in chunks],
+            "INSERT INTO chunks (source_id, page_number, text, embedding) VALUES (?, ?, ?, ?)",
+            [(source_id, page, text, json.dumps(embedding)) for page, text, embedding in chunks],
         )
         conn.commit()
 
@@ -102,10 +103,16 @@ def all_chunks_with_source():
     with _lock, _connect() as conn:
         rows = conn.execute(
             """
-            SELECT chunks.id, chunks.page_number, chunks.text, sources.name AS source_name, sources.status
+            SELECT chunks.id, chunks.page_number, chunks.text, chunks.embedding,
+                   sources.name AS source_name, sources.status
             FROM chunks
             JOIN sources ON sources.id = chunks.source_id
             WHERE sources.status = 'ready'
             """
         ).fetchall()
-        return [dict(r) for r in rows]
+        results = []
+        for r in rows:
+            row = dict(r)
+            row["embedding"] = json.loads(row["embedding"])
+            results.append(row)
+        return results

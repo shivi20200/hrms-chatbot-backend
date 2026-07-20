@@ -73,7 +73,7 @@ async def chat_suggestions(count: int = 8):
 async def chat_stream(req: ChatRequest):
     async def event_source():
         try:
-            sources = retrieval.search(req.question, req.top_k)
+            sources = await retrieval.search(req.question, req.top_k)
             yield f"data: {json.dumps({'type': 'sources', 'content': sources})}\n\n"
 
             context = "\n\n".join(
@@ -90,12 +90,19 @@ async def chat_stream(req: ChatRequest):
     return StreamingResponse(event_source(), media_type="text/event-stream")
 
 
-def _process_source(source_id: int, pdf_bytes: bytes):
+async def _process_source(source_id: int, pdf_bytes: bytes):
     try:
-        chunks = ingest.pdf_to_chunks(pdf_bytes)
-        if not chunks:
+        raw_chunks = ingest.pdf_to_chunks(pdf_bytes)
+        if not raw_chunks:
             database.update_source_status(source_id, "error", error_message="No extractable text found in PDF")
             return
+
+        embeddings = await llm.embed_texts([text for _, text in raw_chunks])
+        if len(embeddings) != len(raw_chunks):
+            database.update_source_status(source_id, "error", error_message="Embedding generation failed")
+            return
+
+        chunks = [(page, text, embedding) for (page, text), embedding in zip(raw_chunks, embeddings)]
         database.add_chunks(source_id, chunks)
         database.update_source_status(source_id, "ready", chunk_count=len(chunks))
     except Exception as exc:  # noqa: BLE001
@@ -109,7 +116,7 @@ async def _process_url_source(source_id: int, url: str):
     except Exception as exc:  # noqa: BLE001
         database.update_source_status(source_id, "error", error_message=f"Download failed: {exc}")
         return
-    _process_source(source_id, pdf_bytes)
+    await _process_source(source_id, pdf_bytes)
 
 
 @app.post("/api/ingest", response_model=IngestResponse)
